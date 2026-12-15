@@ -8367,6 +8367,320 @@
         "quill",
         "grep"
       ]
+    },
+    {
+      "id": "QUILL-SCA-001",
+      "title": "Vulnerable Component: {component} {version}",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "HIGH",
+      "description": "A third-party library or framework shipped in the app (or declared in its lockfiles / SBOM) is a version affected by published vulnerabilities (OSV / GitHub advisories / NVD), matched offline by ecosystem, package and version range. Severity is the highest affected CVSS; CISA KEV and EPSS are reported per CVE.",
+      "impact": "Attackers can use public exploit details against the app's own code paths that call the component; KEV-listed CVEs are being exploited in the wild.",
+      "cwe": [
+        "CWE-1395",
+        "CWE-1104"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "A06:2021 Vulnerable and Outdated Components",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SI-2",
+        "RA-5",
+        "SR-3"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.3.3"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Upgrade the component to the recommended fixed release (Quill picks the lowest version outside every listed advisory's affected range); where no fix exists, replace it or apply compensating controls.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Patch Management",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "osv-scanner",
+        "dependency-check"
+      ]
+    },
+    {
+      "id": "QUILL-SCA-002",
+      "title": "Malicious Component: {component} {version}",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "CRITICAL",
+      "description": "A dependency matches an OSV malicious-package report (MAL-*): the published package itself contains malicious code such as credential theft, a backdoor or a dropper.",
+      "impact": "The malicious code runs inside the app and in any build environment that installed the package.",
+      "cwe": [
+        "CWE-506"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "A08:2021 Software and Data Integrity Failures",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SR-3",
+        "SR-4",
+        "SI-3",
+        "SI-7"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.3.2"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [
+        {
+          "technique": "T1195.001",
+          "tactic": "Initial Access",
+          "name": "Supply Chain Compromise: Compromise Software Dependencies and Development Tools"
+        }
+      ],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Remove the package, treat build machines and developer workstations that installed it as compromised, rotate reachable credentials, and rebuild from clean dependencies.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Supply Chain Security",
+      "remediation_effort": "Complex",
+      "validation_tools": [
+        "quill"
+      ]
+    },
+    {
+      "id": "QUILL-LIC-001",
+      "title": "License Compliance: Network Copyleft License in App",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Components shipped in the app are under a network copyleft license (AGPL / SSPL).",
+      "impact": "The license can require releasing the complete corresponding source of the app, and of services that interact with it, to its users.",
+      "cwe": [],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SR-3",
+        "SA-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Confirm the license with the component's authors or legal counsel; replace the component, obtain a commercial license, or meet the license obligations before release.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Compliance",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill"
+      ]
+    },
+    {
+      "id": "QUILL-LIC-002",
+      "title": "License Compliance: Strong Copyleft License in App",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Components shipped in the app are under a strong copyleft license (GPL / EUPL).",
+      "impact": "Distribution can oblige the publisher to release the app's source under the same license; GPL terms also conflict with App Store distribution terms.",
+      "cwe": [],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SR-3",
+        "SA-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Confirm the license with the component's authors or legal counsel; replace the component, obtain a commercial license, or meet the license obligations before release.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Compliance",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill"
+      ]
+    },
+    {
+      "id": "QUILL-LIC-003",
+      "title": "License Compliance: Weak Copyleft License in App",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "Components shipped in the app are under a weak copyleft license (LGPL / MPL / EPL / CDDL).",
+      "impact": "Modified copies of those components must be published; LGPL components statically linked into an iOS app need relinking provisions.",
+      "cwe": [],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SR-3",
+        "SA-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Confirm the license with the component's authors or legal counsel; replace the component, obtain a commercial license, or meet the license obligations before release.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Compliance",
+      "remediation_effort": "Easy",
+      "validation_tools": [
+        "quill"
+      ]
+    },
+    {
+      "id": "QUILL-LIC-004",
+      "title": "License Compliance: Non-Commercial License in App",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Components shipped in the app are under a non-commercial license (Creative Commons NC).",
+      "impact": "Use in a commercial or clinical product may not be permitted.",
+      "cwe": [],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SR-3",
+        "SA-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Confirm the license with the component's authors or legal counsel; replace the component, obtain a commercial license, or meet the license obligations before release.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Compliance",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill"
+      ]
+    },
+    {
+      "id": "QUILL-LIC-005",
+      "title": "License Compliance: Unidentified License in App",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "INFO",
+      "description": "License text shipped in the app could not be mapped to a known license. Raised only when a --license-policy assigns a severity to the 'unknown' category.",
+      "impact": "The obligations of the unidentified license are unknown until it is reviewed.",
+      "cwe": [],
+      "cve_examples": [],
+      "cvss_v3_base": null,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SR-3",
+        "SA-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Confirm the license with the component's authors or legal counsel; replace the component, obtain a commercial license, or meet the license obligations before release.",
+      "remediation_component": "Third-Party Component",
+      "remediation_category": "Compliance",
+      "remediation_effort": "Easy",
+      "validation_tools": [
+        "quill"
+      ]
     }
   ]
 }

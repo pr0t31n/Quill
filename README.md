@@ -43,7 +43,7 @@ Security testing is a professional discipline with significant ethical and legal
 
 </details>
 
-# Quill v1.28.0 -- Mobile Application Security Analysis Tool
+# Quill v1.29.0 -- Mobile Application Security Analysis Tool
 
 Quill is a dual-platform mobile application security analyser supporting iOS (IPA) and Android (APK) targets, plus source-code directories (`--source-dir`). It combines static binary analysis, Frida-based dynamic instrumentation, and MITM traffic capture into a single tool with three selectable analysis modes.
 
@@ -88,6 +88,15 @@ MITM traffic capture (`--mitm`) is independent of mode and can be combined with 
 - **Firebase configuration detection** -- exposed database URLs, API keys, project configuration
 - **Domain and URL extraction** -- embedded URLs, email addresses, phone numbers (with false-positive filtering)
 - **File hash computation** -- SHA-256, SHA-1, MD5 of the original application binary
+
+### Software Composition Analysis (SCA)
+Runs offline in every static mode (IPA, APK, `--source-dir`, `--sbom-in`); `--no-sca` turns it off.
+- **Component inventory** -- iOS: framework Info.plist, version banners in the main executable, frameworks and dylibs (OpenSSL, SQLite, SQLCipher, curl, zlib, libpng, expat, libjpeg-turbo, FFmpeg), bundled JS libraries. Android: `META-INF/*.version`, Maven `pom.properties`, Google SDK `.properties`, DEX `okhttp/x.y.z`, `.so` banners, bundled JS. Source trees: Podfile.lock, Package.resolved, Cartfile.resolved, gradle.lockfile, build.gradle(.kts) with `$var` resolution, libs.versions.toml, pubspec.lock, package-lock.json, yarn.lock. Each component records how it was identified, a confidence and the evidence string.
+- **Vulnerability matching (QUILL-SCA-001)** -- against an offline DB built from OSV (Maven, SwiftURL, Pub; npm optional), NVD CPE data for native and JS libraries, CISA KEV and EPSS. One finding per vulnerable component: severity = highest CVSS, KEV CVEs named in the description, EPSS per CVE, and the upgrade target -- the lowest published fix that clears the most advisories when each is re-evaluated against it. Dev/test/build-only dependencies are inventoried but not reported.
+- **Malicious packages (QUILL-SCA-002, CRITICAL)** -- OSV `MAL-*` reports.
+- **License compliance (QUILL-LIC-001..005)** -- from CocoaPods / Settings.bundle acknowledgement plists, framework LICENSE files, Flutter NOTICES, Google OSS-licenses resources, and in source mode Pods / Carthage / SwiftPM checkouts and `node_modules`. Default policy: network copyleft (AGPL/SSPL), strong copyleft (GPL/EUPL) and non-commercial = MEDIUM, weak copyleft (LGPL/MPL/EPL/CDDL) = LOW; override with `--license-policy`. License text that also contains permissive terms is flagged as possible dual licensing, not hidden.
+- **SBOM export** -- `sbom.cdx.json` (CycloneDX 1.5, with embedded vulnerabilities, KEV and EPSS properties; ingestible by Bellwether's SBOM tab) and `sbom.spdx.json` (SPDX 2.3). Both validate against the official schemas.
+- **SBOM re-test** -- `--sbom-in` re-matches any CycloneDX/SPDX JSON SBOM (an earlier Quill run, the client's, another tool's) against the current DB.
 
 ### Dynamic Analysis (Frida)
 Frida-based runtime instrumentation on a connected device or emulator. Pre-built scripts and the modular phase system provide:
@@ -168,7 +177,7 @@ Nine pre-built Frida scripts in `frida_scripts/`:
 | `biometric_hooks.js` | Biometric authentication monitor | Android, iOS |
 
 ### Finding Categories
-Every finding is tagged with one of eight categories:
+Every finding carries a category. Newer findings use `Category: Text` titles and take the category from that prefix (e.g. Network Security, Cryptography, Vulnerable Component, Malicious Component, License Compliance); older findings use one of these eight:
 
 - **Transport Security** -- cleartext traffic, missing TLS, weak ciphers, certificate issues, ATS exceptions, missing pinning
 - **Application Hardening** -- missing PIE/NX/canary, debug symbols, no obfuscation, root/jailbreak detection absence, no anti-tamper
@@ -230,7 +239,7 @@ Platform-specific device communication:
 | `otool` | Binary hardening analysis | macOS only (Xcode CLI tools) |
 | `nm` | Symbol table analysis | macOS / Linux |
 | `apktool` | APK decompilation | All (for Android targets) |
-| `jadx` | DEX decompilation | All (for Android targets) |
+| `androguard` (pip) | Binary-XML / DEX parsing (preferred; apktool is the fallback) | All (for Android targets) |
 | `jarsigner` | APK signature verification | All (JDK required) |
 | `frida` / `frida-tools` | Dynamic instrumentation | All (optional, for dynamic/full mode) |
 | `adb` | Android device communication | All (for Android dynamic analysis) |
@@ -286,6 +295,28 @@ python3 quill.py --source-dir ~/src/MyApp --source-include-deps
 ```
 
 Runs the source rules (QUILL-SRC-002..021), the Android SAST patterns when `.java`/`.kt` files are present, and URL/domain/email extraction. Evidence: `source_analysis.json` (every hit with file and line). Static-only: cannot be combined with `--app`, `--mitm` or dynamic mode.
+
+### Software Composition: vulnerability DB, SBOM re-test, CI gate
+
+```bash
+# Build / refresh the offline vulnerability DB (OSV + NVD + CISA KEV + EPSS); weekly is enough
+python3 quill.py --sca-update
+python3 quill.py --sca-update --sca-ecosystems Maven,SwiftURL,Pub,npm   # add npm (~225 MB) for RN/Cordova/Capacitor
+NVD_API_KEY=... python3 quill.py --sca-update                           # faster NVD fetch with a key
+
+# Re-test an SBOM (no app needed)
+python3 quill.py --sbom-in vendor-sbom.cdx.json --client-short acme
+
+# CI: SARIF for code-scanning dashboards (always written) + fail the build on HIGH or worse
+python3 quill.py --source-dir . --fail-on high      # exit code 3 when the gate trips
+
+# License policy override
+python3 quill.py --app app.ipa --mode static --license-policy policy.json
+#   {"categories": {"strong-copyleft": "HIGH", "unknown": "INFO"},
+#    "licenses": {"LGPL-2.1": "allow"}, "allow_components": ["SomeLib"]}
+```
+
+The DB lives at `/opt/pr0t31n/shared/.vulndb/vulndb.sqlite` (override with `--sca-db` or `$PR0T31N_VULNDB`; falls back to `~/.cache/pr0t31n/vulndb/`). When `/opt/pr0t31n/shared` is root-owned, `sudo pr0t31n-run quill.py --sca-update` refreshes the shared DB; without sudo the update lands in `~/.cache/pr0t31n/vulndb/` and reads use whichever DB is newer. A run without any DB still inventories components and writes the SBOM, and logs that nothing was matched. A DB older than 7 days triggers a warning. `--sca-update` builds into a temp file and swaps it in atomically; a feed that fails keeps its previous data and the command exits 2.
 
 ### Full Analysis (static + dynamic)
 
@@ -365,7 +396,10 @@ usage: quill [-h] [--app APP] [--ipa IPA] [--platform {ios,android,auto}]
              [--mitm-transparent] [--mitm-upstream-proxy URL]
              [--mitm-burp-ca PATH] [--mitm-ignore-hosts REGEX]
              [--project PROJECT] [--phases PHASES] [--no-phases]
-             [--version]
+             [--source-dir DIR] [--source-include-deps] [--sbom-in SBOM]
+             [--sca-update] [--sca-db PATH] [--sca-ecosystems LIST]
+             [--sca-no-nvd] [--no-sca] [--license-policy JSON]
+             [--fail-on {low,medium,high,critical}] [--version]
 ```
 
 | Flag | Default | Description |
@@ -390,6 +424,16 @@ usage: quill [-h] [--app APP] [--ipa IPA] [--platform {ios,android,auto}]
 | `--project` | -- | Override output directory path |
 | `--phases` | `all` | Comma-separated phase names, or `none` to skip |
 | `--no-phases` | -- | Skip the modular phase system entirely |
+| `--source-dir` | -- | Scan a source tree instead of an app (static only) |
+| `--source-include-deps` | -- | With `--source-dir`: also scan dependency/build folders |
+| `--sbom-in` | -- | Re-test a CycloneDX/SPDX JSON SBOM against the vulnerability DB (static only) |
+| `--sca-update` | -- | Build/refresh the offline vulnerability DB and exit |
+| `--sca-db` | shared path | Vulnerability DB path |
+| `--sca-ecosystems` | `Maven,SwiftURL,Pub` | OSV ecosystems for `--sca-update` (`npm` optional) |
+| `--sca-no-nvd` | -- | With `--sca-update`: skip the NVD native/JS library feeds |
+| `--no-sca` | -- | Skip software composition analysis |
+| `--license-policy` | -- | JSON license policy (category/license severities, allow-lists) |
+| `--fail-on` | -- | Exit 3 if any finding is at or above `low`/`medium`/`high`/`critical` |
 | `--version` | -- | Print version and exit |
 
 ---
@@ -433,6 +477,11 @@ Run directories follow the pr0t31n universal output structure:
 ├── domains_urls.json              # Extracted domains and URLs
 ├── emails.json                    # Extracted email addresses
 ├── file_hashes.json               # SHA-256, SHA-1, MD5 of the binary
+├── source_analysis.json           # Source-rule hits with file:line (--source-dir)
+├── sca_components.json            # SCA: components, evidence, matched CVEs, licenses, DB state
+├── sbom.cdx.json                  # CycloneDX 1.5 SBOM with vulnerabilities
+├── sbom.spdx.json                 # SPDX 2.3 SBOM
+├── findings.sarif                 # SARIF 2.1.0 for CI / code scanning
 │
 ├── components.json                # Crucible intelligence: app components
 ├── permissions.json               # Crucible intelligence: permission inventory
@@ -492,11 +541,17 @@ When `CRUCIBLE_MANAGED=1` is set, Quill emits structured tokens on stdout for re
 
 ```
 /opt/pr0t31n/Quill/
-├── quill.py                    # Main entry point (6,282 lines)
-├── VERSION                     # 1.21.2
+├── quill.py                    # Main entry point
+├── VERSION                     # 1.29.0
 ├── requirements.txt            # androguard, mitmproxy
 ├── install.py                  # Multi-platform installer
-├── findings_catalogue.json     # 139 finding definitions
+├── findings_catalogue.json     # Finding definitions (QUILL-*)
+├── sca/                        # Software composition analysis (stdlib only)
+│   ├── versions.py             #   Version comparison + CVSS v3 calculator
+│   ├── vulndb.py               #   Offline OSV/NVD/KEV/EPSS DB: build + query
+│   ├── inventory.py            #   Component identification (IPA/APK/source/SBOM)
+│   ├── licenses.py             #   License discovery, SPDX classification, policy
+│   └── sbom.py                 #   CycloneDX 1.5 + SPDX 2.3 writers
 ├── LICENSE                     # GPLv3
 ├── README.md                   # This file
 ├── device/                     # Platform device connectors

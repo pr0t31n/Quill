@@ -29,6 +29,8 @@ import threading
 import uuid
 import zipfile
 import xml.etree.ElementTree as ET
+from collections import Counter
+from functools import cmp_to_key
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -269,7 +271,7 @@ def _clean_affected(val: str) -> str:
 
 def finding(*, title: str, severity: str, description: str,
              data: dict | None = None, output_file: str = "",
-             output: str = "", category: str = "") -> None:
+             output: str = "", category: str = "", extra: dict | None = None) -> None:
     of_rel = ""
     if output_file:
         parts = [output_file]
@@ -303,8 +305,12 @@ def finding(*, title: str, severity: str, description: str,
             "output_file": of_rel,
             "data": data or {},
         }
+    if not category and ":" in title:
+        category = title.split(":", 1)[0].strip()      # house rule: category == title prefix
     if category:
         rec["category"] = category
+    if extra:
+        rec.update({k: v for k, v in extra.items() if v not in (None, "", [], {})})
     if _CURRENT_ROLES:
         rec["roles"] = _CURRENT_ROLES
     _findings.append(rec)
@@ -848,7 +854,8 @@ def analyse_manifest(app_dir: Path, output_dir: Path) -> dict:
     log(f"[manifest] Package: {package}")
 
     app_el = root.find("application")
-    result = {"package": package, "permissions": [], "components": [], "flags": {}}
+    result = {"package": package, "permissions": [], "components": [], "flags": {},
+              "version_name": root.get("{http://schemas.android.com/apk/res/android}versionName", "")}
 
     if app_el is not None:
         log("[manifest] Checking application security flags...")
@@ -932,7 +939,7 @@ def analyse_manifest(app_dir: Path, output_dir: Path) -> dict:
                 if is_exported and not perm:
                     if name and not name.endswith(".MainActivity"):
                         finding(title=f"Exported {comp_type} without permission: {name}",
-                                 severity="MEDIUM",
+                                 severity="MEDIUM", category="Access Control",
                                  description=f"The {comp_type} {name} is exported and accessible by any app "
                                              "without requiring a permission. An attacker could invoke it directly.",
                                  data={"catalogue_id": "QUILL-APK-010", "affected": f"{package}/{name}",
@@ -941,7 +948,7 @@ def analyse_manifest(app_dir: Path, output_dir: Path) -> dict:
                                  output_file=str(out_file))
                 if is_exported and perm and perm not in defined_perms and not perm.startswith("android.permission.") and not perm.startswith("com.google.android."):
                     finding(title=f"Exported {comp_type} protected by undefined permission: {name}",
-                             severity="HIGH",
+                             severity="HIGH", category="Access Control",
                              description=(f"The {comp_type} {name} is exported and protected by permission "
                                           f"'{perm}', which is not defined in the app's manifest. Any app "
                                           f"can declare this permission and access the component."),
@@ -1822,6 +1829,7 @@ def analyse_source_code(root: Path, output_dir: Path, *, context: str = "bundle"
                       "affected": ", ".join(rels[:20]) + (f" (+{len(rels) - 20} more)" if len(rels) > 20 else ""),
                       "remediation": "Remove source files from the target's Copy Bundle Resources "
                                      "build phase and confirm with a release-build bundle listing."},
+                extra={"cwe": ["CWE-540"], "locations": [{"file": r} for r in rels[:200]]},
                 output="Source files present in bundle:\n" + "\n".join(f"  {r}" for r in rels[:50])
                        + (f"\n  ... {len(rels) - 50} more" if len(rels) > 50 else "")
                        + (f"\nHeader files also present: {len(headers)}" if headers else ""),
@@ -1876,6 +1884,7 @@ def analyse_source_code(root: Path, output_dir: Path, *, context: str = "bundle"
                 data={"catalogue_id": cid,
                       "affected": ", ".join(files_hit[:10]) + (f" (+{len(files_hit) - 10} more)" if len(files_hit) > 10 else ""),
                       "cwe": cwe, "remediation": remed},
+                extra={"cwe": [cwe], "locations": [{"file": a, "line": b} for a, b, _c in rows[:200]]},
                 output="\n".join(f"{a}:{b}: {c}" for a, b, c in rows[:25])
                        + (f"\n... {len(rows) - 25} more (see {out_file.name})" if len(rows) > 25 else ""),
                 output_file=str(out_file))
@@ -1894,6 +1903,7 @@ def analyse_source_code(root: Path, output_dir: Path, *, context: str = "bundle"
                       "cwe": "CWE-798",
                       "remediation": "Remove secrets from source, rotate them, and load them at runtime "
                                      "from a secure backend or the Keychain."},
+                extra={"cwe": ["CWE-798"], "locations": [{"file": b, "line": c} for _a, b, c, _d in secrets[:200]]},
                 output="\n".join(f"{b}:{c}: [{a}] {d}" for a, b, c, d in secrets[:25]),
                 output_file=str(out_file))
 
@@ -1912,6 +1922,340 @@ def _detect_source_platform(root: Path) -> str:
     if not apple and not android:
         return ""
     return "android" if android > apple else "ios"
+
+
+# ── Software composition analysis (SCA) ──────────────────────────────────────
+# Component inventory → offline vuln matching (OSV/NVD/KEV/EPSS) → license policy → SBOM.
+_SCA_MOD = None
+# Known cross-ecosystem identities (Maven artifact / pod name → NVD CPE product).
+_SCA_NVD_ALIASES = {
+    "net.zetetic:android-database-sqlcipher": "zetetic:sqlcipher",
+    "net.zetetic:sqlcipher-android": "zetetic:sqlcipher",
+    "com.squareup.okhttp3:okhttp": "squareup:okhttp",
+    "com.squareup.okhttp:okhttp": "squareup:okhttp",
+    "afnetworking": "afnetworking_project:afnetworking",
+    "sqlcipher": "zetetic:sqlcipher",
+}
+# Framework names too generic to match an advisory repository by name alone.
+_SCA_GENERIC_NAMES = {"app", "core", "common", "utils", "util", "runner", "flutter", "main",
+                      "sdk", "base", "shared", "resources", "kit", "ui", "network", "data"}
+_LIC_FINDINGS = {
+    "network-copyleft": ("QUILL-LIC-001", "License Compliance: Network Copyleft License in App",
+                         "Components are under a network copyleft license (AGPL / SSPL). These "
+                         "licenses can require releasing the complete corresponding source of the "
+                         "app, and of services that interact with it, to its users."),
+    "strong-copyleft": ("QUILL-LIC-002", "License Compliance: Strong Copyleft License in App",
+                        "Components are under a strong copyleft license (GPL / EUPL). Distributing "
+                        "the app can oblige the publisher to release the app's source under the "
+                        "same license; GPL terms also conflict with App Store distribution terms."),
+    "weak-copyleft": ("QUILL-LIC-003", "License Compliance: Weak Copyleft License in App",
+                      "Components are under a weak copyleft license (LGPL / MPL / EPL / CDDL). "
+                      "Modified copies of those components must be published, and LGPL "
+                      "components statically linked into an iOS app need relinking provisions."),
+    "non-commercial": ("QUILL-LIC-004", "License Compliance: Non-Commercial License in App",
+                       "Components are under a non-commercial license (Creative Commons NC). Use "
+                       "in a commercial or clinical product may not be permitted."),
+    "unknown": ("QUILL-LIC-005", "License Compliance: Unidentified License in App",
+                "License text was found but could not be mapped to a known license. Review it "
+                "manually; this finding only appears when a license policy asks for it."),
+}
+
+
+def _sca():
+    """Import Quill's sca package from Quill's own directory (works under python -I/-P)."""
+    global _SCA_MOD
+    if _SCA_MOD is None:
+        import importlib
+        import types
+        qd = str(Path(__file__).resolve().parent)
+        if qd not in sys.path:
+            sys.path.insert(0, qd)
+        _SCA_MOD = types.SimpleNamespace(**{n: importlib.import_module(f"sca.{n}") for n in
+                                            ("versions", "vulndb", "inventory", "licenses", "sbom")})
+    return _SCA_MOD
+
+
+def _sca_match(db, S, c: dict) -> list:
+    hits = []
+    eco, ver = c["ecosystem"], c["version"]
+    if eco in ("Maven", "npm", "Pub", "SwiftURL"):
+        hits += db.query(eco, c["package"], ver)
+    short = c["name"].lower()
+    if eco in ("CocoaPods", "iOS-framework", "generic") and len(short) >= 3 \
+            and short not in _SCA_GENERIC_NAMES:
+        for pkg in db.swift_packages_named(short):
+            for h in db.query("SwiftURL", pkg, ver):
+                h["name_match"] = True
+                hits.append(h)
+    prods = set(c.get("nvd_products") or [])
+    alias = _SCA_NVD_ALIASES.get(c["package"]) or _SCA_NVD_ALIASES.get(short)
+    if alias:
+        prods.add(alias)
+    if eco in ("CocoaPods", "iOS-framework", "generic"):
+        prods |= {p for p in db.nvd_products() if p.split(":", 1)[1] == short}
+    for prod in sorted(prods):
+        hits += db.query("NVD", prod, ver)
+    return S.vulndb.merge_hits([db.enrich(h) for h in hits])
+
+
+def _sca_vuln_line(v: dict) -> str:
+    sev = v.get("severity") or "UNRATED"
+    score = f" {v['cvss_score']}" if v.get("cvss_score") is not None else ""
+    kev = " KEV" if v.get("kev") else ""
+    epss = f" EPSS {v['epss']:.3f}" if v.get("epss") is not None else ""
+    ids = ", ".join(i for i in (v.get("ids") or [v["id"]]) if i != (v.get("cve") or v["id"]))
+    rng = " (NVD lists all versions)" if v.get("unbounded") else ""
+    return (f"{v.get('cve') or v['id']}{f' ({ids})' if ids else ''} [{sev}{score}]{kev}{epss} — "
+            f"fixed in {', '.join(v.get('fixed') or []) or 'n/a'}{rng} — {(v.get('summary') or '')[:150]}")
+
+
+def _sca_upgrade_target(db, S, c: dict, real: list):
+    """Lowest published fix version that clears the most listed vulnerabilities when every
+    advisory is re-evaluated against it. Returns (target, cleared_count) or ("", 0)."""
+    cands = sorted({f for v in real for f in v.get("fixed") or []
+                    if S.versions.vcompare(f, c["version"]) > 0}, key=cmp_to_key(S.versions.vcompare))
+    best, best_n = "", 0
+    for cand in cands:
+        n = sum(1 for v in real if not db.still_affected(v, cand))
+        if n > best_n:
+            best, best_n = cand, n
+        if best_n == len(real):
+            break
+    return best, best_n
+
+
+def _sca_component_findings(c: dict, S, out_file: Path, db=None) -> None:
+    vulns = c.get("vulns") or []
+    disp = f"{c['name']} {c['version']}".strip()
+    loc = ", ".join(c["locations"][:5]) or c["name"]
+    ident = (f"Identified via {c['method']} ({c['confidence']} confidence)"
+             + (f": {c['evidence'][0]}" if c.get("evidence") else ""))
+    mal = [v for v in vulns if v.get("malicious")]
+    real = [v for v in vulns if not v.get("malicious")]
+    if mal:
+        finding(title=f"Malicious Component: {disp}", severity="CRITICAL",
+                description=(f"{disp} matches {len(mal)} malicious-package report(s) "
+                             f"({', '.join(v['id'] for v in mal)}): the published package itself "
+                             f"contains malicious code. {ident}."),
+                data={"catalogue_id": "QUILL-SCA-002", "affected": loc,
+                      "remediation": "Remove the package, treat any build machine or developer "
+                                     "workstation that installed it as compromised, rotate "
+                                     "credentials it could reach, and rebuild from clean dependencies."},
+                output="\n".join(_sca_vuln_line(v) for v in mal), output_file=str(out_file),
+                extra={"malicious_ids": [v["id"] for v in mal]})
+    if not real:
+        return
+    rank = S.versions.SEV_RANK
+    worst = max(real, key=lambda v: (rank.get(v.get("severity") or "MEDIUM", 2), v.get("cvss_score") or 0))
+    sev = worst.get("severity") or "MEDIUM"
+    kev = [v for v in real if v.get("kev")]
+    n = len(real)
+    target, cleared = _sca_upgrade_target(db, S, c, real) if db is not None else ("", 0)
+    left = n - cleared
+    if target and not left:
+        remed = (f"Upgrade {c['name']} to {target} or later; "
+                 + ("that release fixes the listed vulnerability." if n == 1 else
+                    f"that release is outside the affected range of all {n} listed vulnerabilities."))
+    elif target:
+        remed = (f"Upgrade {c['name']} to at least {target}, which clears {cleared} of {n}. "
+                 f"{left} {'remains' if left == 1 else 'remain'} open in that release (no fix "
+                 f"recorded, or an NVD record without version bounds): check those advisories, "
+                 f"replace the component, or apply compensating controls.")
+    else:
+        remed = ("No fixed version is recorded for these vulnerabilities: check the advisories for "
+                 "mitigations, replace the component, or apply compensating controls.")
+    notes = []
+    if any(v.get("name_match") for v in real):
+        notes.append("Advisory matched by framework name to a repository of the same name; confirm "
+                     "the bundled framework is that project.")
+    if any(v.get("unbounded") for v in real):
+        notes.append("Some NVD records list every version as affected (no version bounds).")
+    if not worst.get("severity"):
+        notes.append("The source published no severity; rated MEDIUM by default.")
+    desc = (f"{disp} is affected by {n} known vulnerabilit{'y' if n == 1 else 'ies'} (highest: {sev}"
+            + (f", CVSS {worst['cvss_score']}" if worst.get("cvss_score") is not None else "") + ")."
+            + (f" {len(kev)} {'is' if len(kev) == 1 else 'are'} in the CISA Known Exploited "
+               f"Vulnerabilities catalog: {', '.join(v.get('cve') or v['id'] for v in kev)}." if kev else "")
+            + f" {ident}." + (" " + " ".join(notes) if notes else ""))
+    lines = [_sca_vuln_line(v) for v in real[:40]]
+    if n > 40:
+        lines.append(f"... {n - 40} more (see {out_file.name})")
+    finding(title=f"Vulnerable Component: {disp}", severity=sev, description=desc,
+            data={"catalogue_id": "QUILL-SCA-001", "affected": loc, "remediation": remed},
+            output="\n".join(lines), output_file=str(out_file),
+            extra={"cves": ", ".join(sorted({v['cve'] for v in real if v.get('cve')}))[:4000],
+                   "cvss_score": worst.get("cvss_score"), "cvss_vector": worst.get("cvss_vector") or "",
+                   "kev": bool(kev), "cwe": sorted({w for v in real for w in v.get("cwe") or []}),
+                   "component": {"name": c["name"], "version": c["version"], "purl": c.get("purl", ""),
+                                 "ecosystem": c["ecosystem"]}})
+
+
+def analyse_sca(root, output_dir: Path, *, context: str, app_name: str, app_version: str = "",
+                sbom_in=None, db_path: str = "", license_policy: str = "") -> None:
+    """context: ios | android | source | sbom."""
+    _check_pause()
+    _save_checkpoint()
+    tag, label = "sca", "Software composition analysis"
+    status(tag, label, "running")
+    try:
+        S = _sca()
+    except Exception as exc:
+        err(f"[sca] SCA package unavailable: {exc}")
+        status(tag, label, "error")
+        return
+    log(f"[sca] Starting {label} ({context})...")
+    out_file = output_dir / "sca_components.json"
+    doc_info = {}
+    try:
+        if context == "ios":
+            comps, lic = S.inventory.inventory_ios(root), S.licenses.licenses_ios(root)
+        elif context == "android":
+            comps, lic = S.inventory.inventory_android(root), S.licenses.licenses_android(root)
+        elif context == "source":
+            comps, lic = S.inventory.inventory_source(root), S.licenses.licenses_source(root)
+        elif context == "sbom":
+            (comps, doc_info), lic = S.inventory.inventory_sbom(Path(sbom_in)), []
+        else:
+            raise ValueError(f"unknown SCA context {context}")
+    except Exception as exc:
+        err(f"[sca] Component inventory failed: {exc}")
+        status(tag, label, "error")
+        return
+    S.licenses.attach(comps, lic)
+    shipped = [c for c in comps if c.get("scope", "runtime") == "runtime"]
+    log(f"[sca] {len(comps)} component(s) identified, {len(shipped)} shipped"
+        + (f" ({len(comps) - len(shipped)} dev/test/build-only: inventoried, not reported)"
+           if len(comps) != len(shipped) else "") + f"; {len(lic)} license record(s)")
+    for method, cnt in sorted(Counter(c["method"] for c in comps).items()):
+        log(f"[sca]   {cnt:4d} via {method}")
+
+    dbp = S.vulndb.resolve_db_path(db_path)
+    db = S.vulndb.VulnDB(dbp)
+    db_state = {"path": str(dbp), "available": db.available}
+    if not db.available:
+        log(f"[sca] No vulnerability database at {dbp}: run 'quill --sca-update' to build it. "
+            "Components are inventoried and written to the SBOM but NOT matched to vulnerabilities.")
+    else:
+        age = db.age_days()
+        db_state.update(built_at=db.meta.get("built_at", ""), age_days=age, sources=db.sources)
+        log(f"[sca] Vulnerability DB: {dbp} (built {db.meta.get('built_at', '?')})")
+        if age is not None and age > S.vulndb.STALE_DAYS:
+            log(f"[sca] WARNING: vulnerability DB is {age} day(s) old; refresh with 'quill --sca-update'")
+        missing = sorted({c["ecosystem"] for c in shipped if c["ecosystem"] in S.vulndb.KNOWN_ECOSYSTEMS}
+                         - db.ecosystems())
+        if missing:
+            log(f"[sca] Note: the DB holds no {', '.join(missing)} advisories; add them with "
+                f"'quill --sca-update --sca-ecosystems {','.join(sorted(db.ecosystems() | set(missing)))}'")
+        no_ver = 0
+        for i, c in enumerate(comps, 1):
+            if i % 50 == 0:
+                _check_pause()
+            c["vulns"] = _sca_match(db, S, c) if c["version"] else []
+            no_ver += 0 if c["version"] else 1
+        if no_ver:
+            log(f"[sca] {no_ver} component(s) without a version could not be matched to vulnerabilities")
+    for c in comps:
+        c.setdefault("vulns", [])
+
+    for c in shipped:
+        if c["vulns"]:
+            _sca_component_findings(c, S, out_file, db)
+
+    try:
+        policy = S.licenses.load_policy(license_policy)
+    except Exception as exc:
+        err(f"[sca] License policy {license_policy} unreadable ({exc}); using defaults")
+        policy = {}
+    groups = S.licenses.evaluate_policy(lic, shipped, policy)
+    for cat, grp in groups.items():
+        if cat not in _LIC_FINDINGS:
+            continue
+        cid, title, text = _LIC_FINDINGS[cat]
+        items = grp["items"]
+        comp_names = sorted({i["component"] for i in items})
+        mixed = [i for i in items if i.get("mixed")]
+        finding(title=title, severity=grp["severity"],
+                description=(f"{text} Affected: {', '.join(comp_names[:15])}"
+                             + (f" (+{len(comp_names) - 15} more)" if len(comp_names) > 15 else "") + "."
+                             + (f" {len(mixed)} license text(s) also contain permissive terms; check "
+                                "for dual licensing before acting." if mixed else "")),
+                data={"catalogue_id": cid, "affected": ", ".join(comp_names[:20]),
+                      "remediation": "Confirm the license with the component's authors or legal "
+                                     "counsel; replace the component, obtain a commercial license, "
+                                     "or meet the license obligations before release."},
+                output="\n".join(f"{i['component']}: {i['license']} (from {i['source']})"
+                                 + (" [also permissive terms]" if i.get("mixed") else "")
+                                 for i in items[:60]),
+                output_file=str(out_file))
+
+    vuln_total = sum(len(c["vulns"]) for c in shipped)
+    summary = {"components": len(comps), "shipped": len(shipped),
+               "vulnerable_components": sum(1 for c in shipped if c["vulns"]),
+               "vulnerabilities": vuln_total,
+               "kev": sum(1 for c in shipped for v in c["vulns"] if v.get("kev")),
+               "licenses": dict(Counter(S.licenses.category(S.licenses.normalize_name(l["license"]))
+                                        for l in lic if l["license"]))}
+    out_file.write_text(json.dumps({"context": context, "app": {"name": app_name, "version": app_version},
+                                    "sbom_input": doc_info, "db": db_state, "summary": summary,
+                                    "components": comps, "licenses": lic}, indent=2, default=str),
+                        encoding="utf-8")
+    _analysis_log(out_file, label, [f"context: {context}", f"vuln_db: {dbp} (available={db.available})",
+                                    f"components: {len(comps)} (shipped {len(shipped)})",
+                                    f"vulnerable_components: {summary['vulnerable_components']}",
+                                    f"vulnerabilities: {vuln_total} (KEV {summary['kev']})",
+                                    f"license_records: {len(lic)}"])
+    try:
+        S.sbom.write_cyclonedx(output_dir / "sbom.cdx.json", shipped, app_name=app_name,
+                               app_version=app_version, tool_version=VERSION)
+        S.sbom.write_spdx(output_dir / "sbom.spdx.json", shipped, app_name=app_name,
+                          app_version=app_version, tool_version=VERSION)
+        log(f"[sca] SBOM written: sbom.cdx.json (CycloneDX 1.5) + sbom.spdx.json (SPDX 2.3), "
+            f"{len(shipped)} component(s)")
+    except Exception as exc:
+        err(f"[sca] SBOM export failed: {exc}")
+    log(f"[sca] {summary['vulnerable_components']} vulnerable component(s), {vuln_total} "
+        f"vulnerabilit{'y' if vuln_total == 1 else 'ies'} ({summary['kev']} in CISA KEV)")
+    status(tag, label, "complete")
+
+
+def _write_sarif(path: Path, findings: list) -> None:
+    """SARIF 2.1.0 for CI / code-scanning dashboards."""
+    level = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "note", "INFO": "note"}
+    sev_num = {"CRITICAL": 9.5, "HIGH": 8.0, "MEDIUM": 5.5, "LOW": 3.0, "INFO": 0.0}
+    rules, titles, results = {}, {}, []
+    for f in findings:
+        risk = str(f.get("risk", "INFO")).upper()
+        title = f.get("title", "")
+        rid = f.get("catalogue_id") or re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:64] or "QUILL"
+        titles.setdefault(rid, set()).add(title)
+        cwe = f.get("cwe") or []
+        if rid not in rules:
+            rules[rid] = {"id": rid, "name": title.split(":", 1)[0].strip(),
+                          "shortDescription": {"text": title},
+                          "fullDescription": {"text": (f.get("description") or title)[:1000]},
+                          "help": {"text": (f.get("remediation") or "")[:1000] or title},
+                          "properties": {"tags": ["security"] + [c for c in cwe if isinstance(c, str)],
+                                         "security-severity": str(f.get("cvss_score") or sev_num.get(risk, 0.0))}}
+        locs = []
+        for l in (f.get("locations") or [])[:50]:
+            locs.append({"physicalLocation": {"artifactLocation": {"uri": l.get("file", "")},
+                                              **({"region": {"startLine": int(l["line"])}} if l.get("line") else {})}})
+        if not locs:
+            first = str(f.get("affected") or _APP_TARGET).split(",")[0].strip() or _APP_TARGET
+            locs = [{"physicalLocation": {"artifactLocation": {"uri": first}}}]
+        results.append({"ruleId": rid, "level": level.get(risk, "note"),
+                        "message": {"text": f"{title}: {(f.get('description') or '')[:900]}"},
+                        "locations": locs,
+                        "properties": {"severity": risk, "quill_id": f.get("id", ""),
+                                       **({"cves": f["cves"]} if f.get("cves") else {})}})
+    for rid, ts in titles.items():
+        if len(ts) > 1:
+            rules[rid]["shortDescription"]["text"] = rules[rid]["name"]
+    doc = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+           "runs": [{"tool": {"driver": {"name": "Quill", "version": VERSION,
+                                         "rules": list(rules.values())}},
+                     "results": results}]}
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
 
 
 _KNOWN_THIRD_PARTY_FRAMEWORKS = {
@@ -5427,7 +5771,7 @@ def _mitm_check_security_headers(flows, evidence_dir):
             seq += 1
             ev = _write_mitm_evidence(flow, evidence_dir, seq)
             resp_hdrs_str = "\n".join(f"  {k}: {v}" for k, v in list(flow.response.headers.items())[:15])
-            finding(title=f"{label}: {host}", severity="MEDIUM",
+            finding(title=f"{label}: {host}", severity="MEDIUM", category="Configuration",
                     description=f"Response from {host} is missing the {hdr} header.",
                     data={"catalogue_id": "QUILL-MITM-004",
                           "affected": host,
@@ -5460,7 +5804,7 @@ def _mitm_check_api_keys(flows, evidence_dir):
                     ev = _write_mitm_evidence(flow, evidence_dir, seq)
                     finding(title=f"API Key/Token in Traffic ({key_type}): "
                                   f"{flow.request.pretty_host}",
-                            severity="HIGH",
+                            severity="HIGH", category="Access Control",
                             description=f"A {key_type} pattern was found in {src_name} "
                                         f"to {flow.request.pretty_host}.",
                             data={"catalogue_id": "QUILL-MITM-005",
@@ -5611,6 +5955,7 @@ def _mitm_check_tls_versions(flows, evidence_dir):
             seq += 1
             ev = _write_mitm_evidence(flow, evidence_dir, seq)
             finding(title=f"Deprecated TLS Version ({tls_ver}): {host}", severity="MEDIUM",
+                    category="Cryptography",
                     description=f"Connection to {host} used {tls_ver}, which has known "
                                 f"vulnerabilities. TLS 1.2 is the minimum acceptable version.",
                     data={"catalogue_id": "QUILL-MITM-011",
@@ -6154,6 +6499,25 @@ def main() -> int:
     p.add_argument("--source-dir", default="",
                      help="Scan a source-code directory (Objective-C/Swift/C, Java/Kotlin) instead of "
                           "an app binary. Static only; no device, phases or MITM.")
+    p.add_argument("--sbom-in", default="",
+                     help="Re-test a CycloneDX/SPDX JSON SBOM (a previous Quill run, the client's, or "
+                          "another tool's) against the current vulnerability DB. Static only.")
+    p.add_argument("--sca-update", action="store_true",
+                     help="Download/refresh the offline vulnerability DB (OSV, NVD, CISA KEV, EPSS) and exit")
+    p.add_argument("--sca-db", default="",
+                     help="Vulnerability DB path (default: $PR0T31N_VULNDB, then "
+                          "/opt/pr0t31n/shared/.vulndb/vulndb.sqlite, then ~/.cache/pr0t31n/vulndb/vulndb.sqlite)")
+    p.add_argument("--sca-ecosystems", default="Maven,SwiftURL,Pub",
+                     help="OSV ecosystems for --sca-update (Maven, SwiftURL, Pub, npm). npm is ~225 MB; "
+                          "add it for React Native / Cordova / Capacitor projects")
+    p.add_argument("--sca-no-nvd", action="store_true",
+                     help="With --sca-update: skip the NVD native-library feeds (OpenSSL, SQLite, curl, ...)")
+    p.add_argument("--no-sca", action="store_true", help="Skip software composition analysis")
+    p.add_argument("--license-policy", default="",
+                     help="JSON license policy: {\"categories\": {\"strong-copyleft\": \"HIGH\"}, "
+                          "\"licenses\": {\"LGPL-2.1\": \"allow\"}, \"allow_components\": [\"Foo\"]}")
+    p.add_argument("--fail-on", choices=["low", "medium", "high", "critical"], default="",
+                     help="CI gate: exit with code 3 if any finding is at or above this severity")
     p.add_argument("--source-include-deps", action="store_true",
                      help="With --source-dir: also scan dependency/build folders "
                           "(Pods, Carthage, node_modules, build, DerivedData, vendor, ...)")
@@ -6204,8 +6568,46 @@ def main() -> int:
         print(VERSION)
         return 0
 
+    if args.sca_update:
+        try:
+            S = _sca()
+        except Exception as exc:
+            err(f"[sca-update] SCA package unavailable: {exc}")
+            return 1
+        ecos = [e.strip() for e in args.sca_ecosystems.split(",") if e.strip()]
+        bad = [e for e in ecos if e not in S.vulndb.KNOWN_ECOSYSTEMS]
+        if bad:
+            p.error(f"--sca-ecosystems: unknown {', '.join(bad)} (known: {', '.join(S.vulndb.KNOWN_ECOSYSTEMS)})")
+        dbp = S.vulndb.resolve_db_path(args.sca_db, for_write=True)
+        log(f"[sca-update] Building vulnerability DB at {dbp} (ecosystems: {', '.join(ecos)}; "
+            f"NVD: {'no' if args.sca_no_nvd else 'yes'})")
+        try:
+            res = S.vulndb.update_db(dbp, ecosystems=ecos, nvd=not args.sca_no_nvd, log=log)
+        except Exception as exc:
+            err(f"[sca-update] {exc}")
+            return 1
+        failed = [k for k, v in res["sources"].items() if not v["ok"]]
+        if failed:
+            log(f"[sca-update] Done with {len(failed)} failed source(s) (previous data kept where "
+                f"available): {', '.join(failed)}")
+            return 2
+        log(f"[sca-update] Done — {dbp}")
+        return 0
+
     app_path = args.app or args.ipa
     source_dir = Path(args.source_dir).expanduser().resolve() if args.source_dir else None
+    sbom_in = Path(args.sbom_in).expanduser().resolve() if args.sbom_in else None
+    if sbom_in:
+        if app_path or source_dir:
+            p.error("--sbom-in cannot be combined with --app/--ipa or --source-dir")
+        if args.mitm or args.mode == "dynamic" or args.dynamic:
+            p.error("--sbom-in is static-only (no --mitm, --dynamic or --mode dynamic)")
+        if not sbom_in.is_file():
+            p.error(f"--sbom-in file not found: {sbom_in}")
+        if args.no_sca:
+            p.error("--sbom-in needs SCA; remove --no-sca")
+        args.mode = "static"
+        args.no_phases = True
     if source_dir:
         if app_path:
             p.error("--source-dir cannot be combined with --app/--ipa")
@@ -6217,14 +6619,16 @@ def main() -> int:
         args.no_phases = True
     _dynamic_only = args.mode == "dynamic" or (args.dynamic and args.mode != "full")
     _mitm_only = args.mitm and not _dynamic_only and args.mode != "full"
-    if not app_path and not source_dir and not _dynamic_only and not _mitm_only:
+    if not app_path and not source_dir and not sbom_in and not _dynamic_only and not _mitm_only:
         p.error("--app (or --ipa) is required unless --mode dynamic or --mitm")
     if not app_path and _dynamic_only and not args.target_process and not args.mitm:
         p.error("--target-process is required when running dynamic-only without --app "
                 "(not needed for MITM-only — pass --mitm)")
 
     platform = args.platform
-    if platform == "auto" and source_dir:
+    if platform == "auto" and sbom_in:
+        platform = "sbom"
+    elif platform == "auto" and source_dir:
         platform = _detect_source_platform(source_dir) or "ios"
         log(f"[init] Source-dir platform: {platform} (from file mix)")
     elif platform == "auto":
@@ -6276,7 +6680,8 @@ def main() -> int:
             client_short=args.client_short,
             client_name=(args.client_name or args.client_short),
             engagement_name=args.engagement_name,
-            target=app_path or (str(source_dir) if source_dir else "") or args.target_process or "dynamic"))
+            target=app_path or (str(source_dir) if source_dir else "") or (str(sbom_in) if sbom_in else "")
+                   or args.target_process or "dynamic"))
         log("[init] meta.json written (universal schema)")
         try:
             import pr0t31n_dep_snapshot as _ds
@@ -6300,8 +6705,9 @@ def main() -> int:
 
     global _APP_TARGET, _EXTRACT_BASE
     _APP_TARGET = (Path(app_path).name if app_path else
-                   source_dir.name if source_dir else (args.target_process or "dynamic"))
-    _mode_label = f"source dir {source_dir}" if source_dir else "MITM-only" if (run_mitm and not run_dynamic and not app_path) else "dynamic/MITM only" if not app_path else app_path
+                   source_dir.name if source_dir else
+                   sbom_in.name if sbom_in else (args.target_process or "dynamic"))
+    _mode_label = f"SBOM {sbom_in}" if sbom_in else f"source dir {source_dir}" if source_dir else "MITM-only" if (run_mitm and not run_dynamic and not app_path) else "dynamic/MITM only" if not app_path else app_path
     log(f"[init] Quill v{VERSION} starting — {platform.upper()}: {_mode_label}")
     log(f"[init] Mode: {mode} (static={run_static}, dynamic={run_dynamic}, mitm={run_mitm})")
     log(f"[init] Client: {args.client_short}, Engagement: {args.engagement_name}")
@@ -6314,7 +6720,15 @@ def main() -> int:
     app_dir = None
     manifest_data = {}
     plist_data = {}
-    if source_dir:
+    if sbom_in:
+        _CURRENT_ROLES = "STATIC"
+        if not _CHECKPOINT.is_phase_complete("sbom_sca"):
+            analyse_sca(None, project_dir, context="sbom", sbom_in=sbom_in, app_name=sbom_in.stem,
+                        db_path=args.sca_db, license_policy=args.license_policy)
+            _CHECKPOINT.set_phase_status("sbom_sca", "complete", "SBOM: Software Composition")
+        else:
+            log("[✓] SBOM: Software Composition already complete — skipping")
+    elif source_dir:
         _EXTRACT_BASE = source_dir
         _CURRENT_ROLES = "STATIC"
         _ck = _CHECKPOINT
@@ -6340,6 +6754,15 @@ def main() -> int:
         if not _ck.is_phase_complete("source_emails"):
             email_intel = extract_emails(source_dir, project_dir, platform)
             _ck.set_phase_status("source_emails", "complete", "Source: Emails")
+        _check_pause()
+        if args.no_sca:
+            log("[main] SCA skipped (--no-sca)")
+        elif not _ck.is_phase_complete("source_sca"):
+            analyse_sca(source_dir, project_dir, context="source", app_name=source_dir.name,
+                        db_path=args.sca_db, license_policy=args.license_policy)
+            _ck.set_phase_status("source_sca", "complete", "Source: Software Composition")
+        else:
+            log("[✓] Source: Software Composition already complete — skipping")
     elif not app_path:
         log("[main] No app binary — skipping extraction and static analysis (dynamic/MITM only)")
     elif platform == "ios":
@@ -6391,6 +6814,17 @@ def main() -> int:
                 _ck.set_phase_status("ios_frameworks", "complete", "iOS: Frameworks")
             else:
                 log("[✓] iOS: Frameworks already complete — skipping")
+            _check_pause()
+            if args.no_sca:
+                log("[main] SCA skipped (--no-sca)")
+            elif not _ck.is_phase_complete("ios_sca"):
+                analyse_sca(app_dir, project_dir, context="ios",
+                            app_name=str((plist_data or {}).get("CFBundleName") or _APP_TARGET),
+                            app_version=str((plist_data or {}).get("CFBundleShortVersionString") or ""),
+                            db_path=args.sca_db, license_policy=args.license_policy)
+                _ck.set_phase_status("ios_sca", "complete", "iOS: Software Composition")
+            else:
+                log("[✓] iOS: Software Composition already complete — skipping")
             _check_pause()
             if not _ck.is_phase_complete("ios_permissions"):
                 analyse_ios_permissions(app_dir, project_dir, plist_data)
@@ -6496,6 +6930,17 @@ def main() -> int:
                 _ck.set_phase_status("android_signing", "complete", "Android: Signing")
             else:
                 log("[✓] Android: Signing already complete — skipping")
+            _check_pause()
+            if args.no_sca:
+                log("[main] SCA skipped (--no-sca)")
+            elif not _ck.is_phase_complete("android_sca"):
+                analyse_sca(app_dir, project_dir, context="android",
+                            app_name=str((manifest_data or {}).get("package") or _APP_TARGET),
+                            app_version=str((manifest_data or {}).get("version_name") or ""),
+                            db_path=args.sca_db, license_policy=args.license_policy)
+                _ck.set_phase_status("android_sca", "complete", "Android: Software Composition")
+            else:
+                log("[✓] Android: Software Composition already complete — skipping")
             _check_pause()
             if not _ck.is_phase_complete("android_browsable"):
                 analyse_browsable_activities(app_dir, project_dir, manifest_data)
@@ -6644,7 +7089,8 @@ def main() -> int:
             summary = _us.make_summary(
                 tool="quill", version=VERSION,
                 scan_start=started_at, scan_end=ended_at,
-                target=app_path or (str(source_dir) if source_dir else "") or args.target_process or "dynamic",
+                target=app_path or (str(source_dir) if source_dir else "") or (str(sbom_in) if sbom_in else "")
+                       or args.target_process or "dynamic",
                 success=True, total_findings=len(out),
                 risk_counts=_risk_counts(out))
             _us.write_summary(project_dir, summary)
@@ -6657,6 +7103,13 @@ def main() -> int:
         _write_findings_csv(project_dir / "findings.csv", _findings)
         log(f"[finalize] findings.json + findings.csv written ({len(_findings)} findings, legacy format)")
 
+    _final = [_us.augment_finding(dict(f), tool="quill") for f in _findings] if _us is not None else _findings
+    try:
+        _write_sarif(project_dir / "findings.sarif", _final)
+        log(f"[finalize] findings.sarif written (SARIF 2.1.0, {len(_final)} result(s))")
+    except Exception as exc:
+        err(f"findings.sarif write failed: {exc}")
+
     log("[finalize] Generating intelligence data files...")
     _write_intel_files(project_dir, platform, _APP_TARGET)
 
@@ -6667,6 +7120,14 @@ def main() -> int:
     rc = _risk_counts(_findings)
     log(f"[shutdown] Quill v{VERSION} complete — {len(_findings)} finding(s) "
         f"(C={rc['CRITICAL']} H={rc['HIGH']} M={rc['MEDIUM']} L={rc['LOW']} I={rc['INFO']}) — output: {project_dir}")
+    if args.fail_on:
+        order = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+        gate = order[order.index(args.fail_on.upper()):]
+        hits = sum(rc.get(s, 0) for s in gate)
+        if hits:
+            log(f"[shutdown] --fail-on {args.fail_on}: {hits} finding(s) at or above threshold — exit 3")
+            return 3
+        log(f"[shutdown] --fail-on {args.fail_on}: no findings at or above threshold")
     return 0
 
 
@@ -6718,6 +7179,17 @@ def _write_intel_files(project_dir: Path, platform: str, app_name: str) -> None:
                         "NSAllowsArbitraryLoads")),
             }
             components_data["apps"].append(app_entry_c)
+    sca_data = _load("sca_components.json")
+    if sca_data:
+        libs = [{"name": c.get("name", ""), "version": c.get("version", ""),
+                 "ecosystem": c.get("ecosystem", ""), "purl": c.get("purl", ""),
+                 "licenses": c.get("licenses", []),
+                 "vulnerabilities": [v.get("cve") or v.get("id") for v in c.get("vulns") or []]}
+                for c in sca_data.get("components", []) if c.get("scope", "runtime") == "runtime"]
+        if components_data["apps"]:
+            components_data["apps"][0]["libraries"] = libs
+        else:
+            components_data["apps"].append(dict(app_entry, libraries=libs))
     if _ie:
         try:
             _ie.emit_intel("mobile_component", components_data)
