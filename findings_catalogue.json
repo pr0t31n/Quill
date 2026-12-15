@@ -7393,6 +7393,980 @@
         "adb",
         "objection"
       ]
+    },
+    {
+      "id": "QUILL-SRC-001",
+      "title": "Information Disclosure: Source Code Shipped in App Bundle",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Source implementation files (.m, .swift, .c, .java, ...) are packaged inside the shipped app bundle instead of only the compiled binary.",
+      "impact": "Anyone who unzips the IPA reads business logic, endpoints, crypto routines and possibly secrets directly, which speeds up reverse engineering and exploit development.",
+      "cwe": [
+        "CWE-540"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SA-11",
+        "SC-28"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Remove source files from the Copy Bundle Resources build phase and verify with a release-build bundle listing.",
+      "remediation_component": "Code",
+      "remediation_category": "Information Disclosure",
+      "remediation_effort": "Easy",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-002",
+      "title": "Network Security: TLS Certificate Validation Disabled",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "HIGH",
+      "description": "Source code turns off TLS certificate or hostname validation. Any network attacker can impersonate the backend and read or alter traffic, including PHI and commands.",
+      "impact": "A network attacker can intercept or modify traffic between the app and its backend.",
+      "cwe": [
+        "CWE-295"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.4,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-8",
+        "SC-23"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Remove the override and rely on the platform's default trust evaluation; add certificate pinning for sensitive backends.",
+      "remediation_component": "Network",
+      "remediation_category": "Transport Security",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-003",
+      "title": "Network Security: Custom Server Trust Handling Requires Review",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "An authentication-challenge handler accepts the server trust object as a credential and the same file shows no trust evaluation (SecTrustEvaluate*, pinning library). If the handler accepts every challenge, certificate validation is effectively disabled.",
+      "impact": "A network attacker can intercept or modify traffic between the app and its backend.",
+      "cwe": [
+        "CWE-295"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 3.7,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-8",
+        "SC-23"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Evaluate the trust with SecTrustEvaluateWithError (and pin where appropriate) before calling the completion handler with the credential; otherwise use default handling.",
+      "remediation_component": "Network",
+      "remediation_category": "Transport Security",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-004",
+      "title": "Network Security: Cleartext HTTP URL in Source Code",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "A non-local http:// URL is hard-coded in source. Traffic to it is unencrypted and can be read or modified on the network.",
+      "impact": "A network attacker can intercept or modify traffic between the app and its backend.",
+      "cwe": [
+        "CWE-319"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 3.7,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-8"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use https:// for every remote endpoint and keep ATS / network-security-config strict.",
+      "remediation_component": "Network",
+      "remediation_category": "Transport Security",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-005",
+      "title": "Cryptography: Weak Cipher or Hash Algorithm",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Source code uses a broken or weak algorithm (DES/3DES/RC4/RC2, ECB mode, MD5 or SHA-1). Data protected with it can be decrypted, forged or collided.",
+      "impact": "Protected data can be decrypted, forged or predicted by an attacker who studies the app.",
+      "cwe": [
+        "CWE-327"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-13"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use AES-GCM (CryptoKit AES.GCM) or ChaCha20-Poly1305 for encryption and SHA-256 or stronger for hashing; never use ECB mode.",
+      "remediation_component": "Code",
+      "remediation_category": "Cryptography",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-006",
+      "title": "Cryptography: Hard-Coded Encryption Key",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "HIGH",
+      "description": "A cryptographic key appears to be assigned from a string literal. Anyone with the app binary can recover it and decrypt or forge the protected data.",
+      "impact": "Protected data can be decrypted, forged or predicted by an attacker who studies the app.",
+      "cwe": [
+        "CWE-321"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.4,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-12",
+        "IA-5"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Generate keys at runtime and store them in the Keychain / Secure Enclave, or derive them from user secrets with a KDF; never embed keys in source.",
+      "remediation_component": "Code",
+      "remediation_category": "Cryptography",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-007",
+      "title": "Cryptography: Hard-Coded or Null Initialization Vector",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "An initialization vector is a fixed string literal or NULL. Reusing an IV makes identical plaintexts produce identical ciphertexts and weakens CBC/CTR/GCM security.",
+      "impact": "Protected data can be decrypted, forged or predicted by an attacker who studies the app.",
+      "cwe": [
+        "CWE-329"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-13"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Generate a fresh random IV/nonce per encryption (SecRandomCopyBytes or CryptoKit) and store it alongside the ciphertext.",
+      "remediation_component": "Code",
+      "remediation_category": "Cryptography",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-008",
+      "title": "Cryptography: Insecure Random Number Generator",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "Predictable C library PRNG functions are used. If their output feeds tokens, nonces or keys, those values can be guessed.",
+      "impact": "Protected data can be decrypted, forged or predicted by an attacker who studies the app.",
+      "cwe": [
+        "CWE-338"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 3.7,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-13"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use SecRandomCopyBytes, arc4random_buf or SystemRandomNumberGenerator for anything security-relevant.",
+      "remediation_component": "Code",
+      "remediation_category": "Cryptography",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-009",
+      "title": "Insecure Data Storage: Sensitive Data in UserDefaults",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Sensitive values (credentials, tokens, session data) are written to UserDefaults, an unencrypted plist in the app container that backups and forensic tools can read.",
+      "impact": "Sensitive data on the device can be read from backups, forensic images or while the device is locked.",
+      "cwe": [
+        "CWE-312"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-28"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Store secrets in the Keychain with an appropriate kSecAttrAccessible class.",
+      "remediation_component": "Code",
+      "remediation_category": "Data Protection",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-010",
+      "title": "Insecure Data Storage: Keychain Item Always Accessible",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Keychain items use kSecAttrAccessibleAlways*, so they are readable even while the device is locked (deprecated by Apple).",
+      "impact": "Sensitive data on the device can be read from backups, forensic images or while the device is locked.",
+      "cwe": [
+        "CWE-311"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-28"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use kSecAttrAccessibleWhenUnlockedThisDeviceOnly (or AfterFirstUnlockThisDeviceOnly for background needs).",
+      "remediation_component": "Code",
+      "remediation_category": "Data Protection",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-011",
+      "title": "Insecure Data Storage: File Written Without Data Protection",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "Files are explicitly written with no Data Protection class, so they stay readable while the device is locked.",
+      "impact": "Sensitive data on the device can be read from backups, forensic images or while the device is locked.",
+      "cwe": [
+        "CWE-311"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 3.7,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SC-28"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use NSFileProtectionComplete (or CompleteUnlessOpen) for files holding sensitive data.",
+      "remediation_component": "Code",
+      "remediation_category": "Data Protection",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-012",
+      "title": "Information Disclosure: Sensitive Data Written to Log",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "A logging call includes a value whose name suggests credentials, tokens or patient data. Device logs are readable through Xcode, sysdiagnose and on jailbroken devices.",
+      "impact": "Sensitive values leak to logs or to anyone holding the app binary.",
+      "cwe": [
+        "CWE-532"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SI-11",
+        "AU-9"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Remove the logging or use os_log with the private privacy level; strip debug logging from release builds.",
+      "remediation_component": "Code",
+      "remediation_category": "Information Disclosure",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-013",
+      "title": "Information Disclosure: NSLog Call in Source Code",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "INFO",
+      "description": "NSLog writes to the unified system log in release builds. Review the logged values for sensitive content.",
+      "impact": "Sensitive values leak to logs or to anyone holding the app binary.",
+      "cwe": [
+        "CWE-532"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 0.0,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SI-11",
+        "AU-9"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Replace NSLog with os_log and privacy levels, or wrap it in a DEBUG-only macro.",
+      "remediation_component": "Code",
+      "remediation_category": "Information Disclosure",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-014",
+      "title": "Memory Safety: Unsafe C String Function",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "Unbounded C string functions are called. With attacker-influenced input they can overflow buffers and corrupt memory.",
+      "impact": "Attacker-influenced input can corrupt memory, crash the app or leak memory contents.",
+      "cwe": [
+        "CWE-120"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SI-16",
+        "SA-11"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use bounded alternatives (strlcpy, strlcat, snprintf, fgets) or Foundation/Swift strings.",
+      "remediation_component": "Code",
+      "remediation_category": "Input Validation",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-015",
+      "title": "Memory Safety: Format String Built From Variable",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "A variable is passed as the format string. If it can contain attacker-controlled format specifiers, this can leak memory or crash the app.",
+      "impact": "Attacker-influenced input can corrupt memory, crash the app or leak memory contents.",
+      "cwe": [
+        "CWE-134"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SI-10"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Always pass a literal format string, e.g. NSLog(@\"%@\", value).",
+      "remediation_component": "Code",
+      "remediation_category": "Input Validation",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-016",
+      "title": "WebView: Deprecated UIWebView in Source Code",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "UIWebView is deprecated, cannot disable JavaScript, and lacks WKWebView's process isolation; Apple rejects new apps that use it.",
+      "impact": "Untrusted web content can reach local files or native functionality.",
+      "cwe": [
+        "CWE-477"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SA-22"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Migrate to WKWebView with a restrictive configuration.",
+      "remediation_component": "Code",
+      "remediation_category": "Input Validation",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-017",
+      "title": "WebView: File URL Access Enabled",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "The WebView lets file:// content read other local files or any origin, enabling local file exfiltration if untrusted content is loaded.",
+      "impact": "Untrusted web content can reach local files or native functionality.",
+      "cwe": [
+        "CWE-200"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "AC-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Do not set these preferences; load content over HTTPS or from the bundle with loadFileURL:allowingReadAccessToURL: scoped to the needed directory.",
+      "remediation_component": "Code",
+      "remediation_category": "Input Validation",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-018",
+      "title": "WebView: JavaScript Bridge Exposed to Web Content",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "Native functionality is exposed to JavaScript. If the WebView loads untrusted or injectable content, scripts can call these native handlers.",
+      "impact": "Untrusted web content can reach local files or native functionality.",
+      "cwe": [
+        "CWE-749"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 3.7,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "AC-6",
+        "SC-18"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Only expose bridges to trusted, HTTPS-loaded content; validate every message from JavaScript and keep the exposed surface minimal.",
+      "remediation_component": "Code",
+      "remediation_category": "Input Validation",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-019",
+      "title": "Injection: SQL Query Built With String Formatting",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "MEDIUM",
+      "description": "An SQL statement is assembled with string formatting or interpolation. Untrusted values in it allow SQL injection into the local database.",
+      "impact": "Untrusted input can alter local database queries, exposing or corrupting stored data.",
+      "cwe": [
+        "CWE-89"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "SI-10"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Use parameterised statements (sqlite3_bind_*, FMDB ? placeholders, Core Data predicates with arguments).",
+      "remediation_component": "Code",
+      "remediation_category": "Input Validation",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-020",
+      "title": "Data Leakage: General Pasteboard Used",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "LOW",
+      "description": "Data copied to the general pasteboard is readable by other apps and, with Universal Clipboard, other devices.",
+      "impact": "Sensitive data becomes readable by other apps or devices.",
+      "cwe": [
+        "CWE-200"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 3.7,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "AC-4"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Avoid copying sensitive data; use a named/local pasteboard with expiration (UIPasteboard.setItems options localOnly + expirationDate).",
+      "remediation_component": "Code",
+      "remediation_category": "Data Protection",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
+    },
+    {
+      "id": "QUILL-SRC-021",
+      "title": "Information Disclosure: Hard-Coded Secret in Source Code",
+      "aliases": [],
+      "source_tools": [
+        "quill"
+      ],
+      "risk": "HIGH",
+      "description": "Source code contains values matching known secret formats (cloud keys, tokens, private keys, credentials).",
+      "impact": "Anyone with the source or app can use the secret to access the backing service; real secrets must be rotated.",
+      "cwe": [
+        "CWE-798"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.4,
+      "cvss_vector": "",
+      "nessus_plugin_ids": [],
+      "qualys_qids": [],
+      "owasp_web": "",
+      "owasp_api": "",
+      "nist_csf2": [],
+      "nist_800_53": [
+        "IA-5"
+      ],
+      "nist_800_171": [],
+      "pci_dss_4": [
+        "6.2.4"
+      ],
+      "iso_27001": [],
+      "iso_27002": [],
+      "soc2": [],
+      "hitrust": [],
+      "gdpr": [],
+      "mitre_attack": [],
+      "searchsploit_terms": [],
+      "metasploit_modules": [],
+      "kev": false,
+      "remediation_brief": "Remove secrets from source, rotate them, and load them at runtime from a secure backend or the Keychain.",
+      "remediation_component": "Code",
+      "remediation_category": "Information Disclosure",
+      "remediation_effort": "Moderate",
+      "validation_tools": [
+        "quill",
+        "grep"
+      ]
     }
   ]
 }

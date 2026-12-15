@@ -1580,6 +1580,340 @@ def analyse_ios_binary_code(app_dir: Path, output_dir: Path) -> None:
     status("ios_code", "iOS insecure API detection", "complete")
 
 
+# ── Source code analysis (Objective-C / Swift / C, shared by IPA + --source-dir) ──
+
+# Implementation files: their presence inside a shipped bundle is a source-code leak.
+_SRC_IMPL_EXTS = {".m", ".mm", ".swift", ".c", ".cc", ".cpp", ".cxx", ".java", ".kt"}
+_SRC_HEADER_EXTS = {".h", ".hpp", ".hh"}
+_SRC_ALL_EXTS = _SRC_IMPL_EXTS | _SRC_HEADER_EXTS
+_SRC_OBJC = {".m", ".mm", ".h"}
+_SRC_SWIFT = {".swift"}
+_SRC_C = {".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".h", ".hpp", ".hh"}
+_SRC_APPLE = _SRC_OBJC | _SRC_SWIFT | _SRC_C
+_SRC_ANY = _SRC_ALL_EXTS
+# Dependency / build folders skipped in --source-dir mode unless --source-include-deps.
+_SRC_DEP_DIRS = {"Pods", "Carthage", "node_modules", ".git", "build", "DerivedData",
+                 ".build", "vendor", "third_party", "ThirdParty", "SourcePackages"}
+_SRC_MAX_BYTES = 2_000_000
+
+# (catalogue_id, extensions, regex, title, severity, cwe, description, remediation,
+#  skip_file_if_matches)  — titles follow the house rule: "Category: Text", one colon, no variables.
+_SRC_RULES = [
+    ("QUILL-SRC-002", _SRC_APPLE,
+     re.compile(r"setAllowsAnyHTTPSCertificate|allowsAnyHTTPSCertificate"
+                r"|kCFStreamSSLValidatesCertificateChain\s*[:=,]\s*(?:@?NO|false|\(id\)\s*kCFBooleanFalse|kCFBooleanFalse)"
+                r"|\bvalidatesDomainName\s*=\s*(?:NO|false)\b"
+                r"|\ballowInvalidCertificates\s*=\s*(?:YES|true)\b"
+                r"|\bDisabledTrustEvaluator\b|\bDisabledEvaluator\b|\.disableEvaluation\b"),
+     "Network Security: TLS Certificate Validation Disabled", "HIGH", "CWE-295",
+     "Source code turns off TLS certificate or hostname validation. Any network attacker "
+     "can impersonate the backend and read or alter traffic, including PHI and commands.",
+     "Remove the override and rely on the platform's default trust evaluation; add "
+     "certificate pinning for sensitive backends.", None),
+    ("QUILL-SRC-003", _SRC_APPLE,
+     re.compile(r"credentialForTrust\s*:|URLCredential\s*\(\s*trust\s*:"),
+     "Network Security: Custom Server Trust Handling Requires Review", "LOW", "CWE-295",
+     "An authentication-challenge handler accepts the server trust object as a credential "
+     "and the same file shows no trust evaluation (SecTrustEvaluate*, pinning library). If "
+     "the handler accepts every challenge, certificate validation is effectively disabled.",
+     "Evaluate the trust with SecTrustEvaluateWithError (and pin where appropriate) before "
+     "calling the completion handler with the credential; otherwise use default handling.",
+     re.compile(r"SecTrustEvaluate|evaluate\s*\(\s*_?\s*\w+\s*,\s*forHost|TrustKit|pinnedCertificates|PinnedCertificatesTrustEvaluator|PublicKeysTrustEvaluator")),
+    ("QUILL-SRC-004", _SRC_ANY,
+     re.compile(r'"http://(?!localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|www\.w3\.org|www\.apple\.com/DTDs'
+                r'|schemas\.|ns\.adobe\.com|purl\.org|example\.(?:com|org|net)|xml\.apache\.org)[^"\s]+'),
+     "Network Security: Cleartext HTTP URL in Source Code", "LOW", "CWE-319",
+     "A non-local http:// URL is hard-coded in source. Traffic to it is unencrypted and can "
+     "be read or modified on the network.",
+     "Use https:// for every remote endpoint and keep ATS / network-security-config strict.", None),
+    ("QUILL-SRC-005", _SRC_APPLE,
+     re.compile(r"\bkCCAlgorithm(?:DES|3DES|RC4|RC2|CAST|Blowfish)\b|\bkCCOptionECBMode\b"
+                r"|\bCC_MD5\s*\(|\bCC_SHA1\s*\(|\bInsecure\.(?:MD5|SHA1)\b"),
+     "Cryptography: Weak Cipher or Hash Algorithm", "MEDIUM", "CWE-327",
+     "Source code uses a broken or weak algorithm (DES/3DES/RC4/RC2, ECB mode, MD5 or SHA-1). "
+     "Data protected with it can be decrypted, forged or collided.",
+     "Use AES-GCM (CryptoKit AES.GCM) or ChaCha20-Poly1305 for encryption and SHA-256 or "
+     "stronger for hashing; never use ECB mode.", None),
+    ("QUILL-SRC-006", _SRC_APPLE,
+     re.compile(r'(?i)\b\w*(?:aes|encrypt|crypt|cipher|secret|private|signing|hmac)\w*key\w*\s*'
+                r'(?::\s*[\w.]+\??\s*)?=\s*@?"[^"]{8,}"'),
+     "Cryptography: Hard-Coded Encryption Key", "HIGH", "CWE-321",
+     "A cryptographic key appears to be assigned from a string literal. Anyone with the app "
+     "binary can recover it and decrypt or forge the protected data.",
+     "Generate keys at runtime and store them in the Keychain / Secure Enclave, or derive them "
+     "from user secrets with a KDF; never embed keys in source.", None),
+    ("QUILL-SRC-007", _SRC_APPLE,
+     re.compile(r'(?i)\b\w*(?:iv|initializationvector|initvector)\s*(?::\s*[\w.]+\??\s*)?=\s*@?"[^"]{8,}"'
+                r'|CCCrypt\s*\((?:[^,()]*,){5}\s*(?:NULL|nil)\s*,'),
+     "Cryptography: Hard-Coded or Null Initialization Vector", "MEDIUM", "CWE-329",
+     "An initialization vector is a fixed string literal or NULL. Reusing an IV makes "
+     "identical plaintexts produce identical ciphertexts and weakens CBC/CTR/GCM security.",
+     "Generate a fresh random IV/nonce per encryption (SecRandomCopyBytes or CryptoKit) and "
+     "store it alongside the ciphertext.", None),
+    ("QUILL-SRC-008", _SRC_C,
+     re.compile(r"(?<![\w.])(?:rand|random|srand|srandom|drand48|lrand48)\s*\("),
+     "Cryptography: Insecure Random Number Generator", "LOW", "CWE-338",
+     "Predictable C library PRNG functions are used. If their output feeds tokens, nonces or "
+     "keys, those values can be guessed.",
+     "Use SecRandomCopyBytes, arc4random_buf or SystemRandomNumberGenerator for anything "
+     "security-relevant.", None),
+    ("QUILL-SRC-009", _SRC_APPLE,
+     re.compile(r"(?i)(?:NSUserDefaults|UserDefaults|standardUserDefaults)[^\n]*\bset\w*[^\n]*"
+                r"(?:password|passwd|token|secret|api_?key|\bpin\b|ssn|credential|session)"),
+     "Insecure Data Storage: Sensitive Data in UserDefaults", "MEDIUM", "CWE-312",
+     "Sensitive values (credentials, tokens, session data) are written to UserDefaults, an "
+     "unencrypted plist in the app container that backups and forensic tools can read.",
+     "Store secrets in the Keychain with an appropriate kSecAttrAccessible class.", None),
+    ("QUILL-SRC-010", _SRC_APPLE,
+     re.compile(r"\bkSecAttrAccessibleAlways(?:ThisDeviceOnly)?\b"),
+     "Insecure Data Storage: Keychain Item Always Accessible", "MEDIUM", "CWE-311",
+     "Keychain items use kSecAttrAccessibleAlways*, so they are readable even while the "
+     "device is locked (deprecated by Apple).",
+     "Use kSecAttrAccessibleWhenUnlockedThisDeviceOnly (or AfterFirstUnlockThisDeviceOnly for "
+     "background needs).", None),
+    ("QUILL-SRC-011", _SRC_APPLE,
+     re.compile(r"\bNSFileProtectionNone\b|\bFileProtectionType\.none\b|\.noFileProtection\b"
+                r"|\bNSDataWritingFileProtectionNone\b"),
+     "Insecure Data Storage: File Written Without Data Protection", "LOW", "CWE-311",
+     "Files are explicitly written with no Data Protection class, so they stay readable while "
+     "the device is locked.",
+     "Use NSFileProtectionComplete (or CompleteUnlessOpen) for files holding sensitive data.", None),
+    ("QUILL-SRC-012", _SRC_APPLE,
+     re.compile(r"(?i)\b(?:NSLog|NSLogv|os_log|print|debugPrint|printf)\s*\([^\n]*"
+                r"(?:password|passwd|token|secret|api_?key|ssn|credential|patient|session)"),
+     "Information Disclosure: Sensitive Data Written to Log", "MEDIUM", "CWE-532",
+     "A logging call includes a value whose name suggests credentials, tokens or patient data. "
+     "Device logs are readable through Xcode, sysdiagnose and on jailbroken devices.",
+     "Remove the logging or use os_log with the private privacy level; strip debug logging "
+     "from release builds.", None),
+    ("QUILL-SRC-013", _SRC_OBJC,
+     re.compile(r"\bNSLog\s*\("),
+     "Information Disclosure: NSLog Call in Source Code", "INFO", "CWE-532",
+     "NSLog writes to the unified system log in release builds. Review the logged values for "
+     "sensitive content.",
+     "Replace NSLog with os_log and privacy levels, or wrap it in a DEBUG-only macro.", None),
+    ("QUILL-SRC-014", _SRC_C,
+     re.compile(r"(?<![\w.])(?:strcpy|strcat|sprintf|vsprintf|gets|scanf|sscanf|wcscpy|wcscat)\s*\("),
+     "Memory Safety: Unsafe C String Function", "MEDIUM", "CWE-120",
+     "Unbounded C string functions are called. With attacker-influenced input they can "
+     "overflow buffers and corrupt memory.",
+     "Use bounded alternatives (strlcpy, strlcat, snprintf, fgets) or Foundation/Swift strings.", None),
+    ("QUILL-SRC-015", _SRC_APPLE,
+     re.compile(r"\b(?:NSLog|printf)\s*\(\s*[A-Za-z_]\w*\s*\)|stringWithFormat:\s*[A-Za-z_]\w*\s*\]"
+                r"|\bString\s*\(\s*format\s*:\s*[A-Za-z_]\w*\s*\)"),
+     "Memory Safety: Format String Built From Variable", "MEDIUM", "CWE-134",
+     "A variable is passed as the format string. If it can contain attacker-controlled "
+     "format specifiers, this can leak memory or crash the app.",
+     "Always pass a literal format string, e.g. NSLog(@\"%@\", value).", None),
+    ("QUILL-SRC-016", _SRC_APPLE,
+     re.compile(r"\bUIWebView\b"),
+     "WebView: Deprecated UIWebView in Source Code", "MEDIUM", "CWE-477",
+     "UIWebView is deprecated, cannot disable JavaScript, and lacks WKWebView's process "
+     "isolation; Apple rejects new apps that use it.",
+     "Migrate to WKWebView with a restrictive configuration.", None),
+    ("QUILL-SRC-017", _SRC_APPLE,
+     re.compile(r"allowFileAccessFromFileURLs|allowUniversalAccessFromFileURLs"),
+     "WebView: File URL Access Enabled", "MEDIUM", "CWE-200",
+     "The WebView lets file:// content read other local files or any origin, enabling local "
+     "file exfiltration if untrusted content is loaded.",
+     "Do not set these preferences; load content over HTTPS or from the bundle with "
+     "loadFileURL:allowingReadAccessToURL: scoped to the needed directory.", None),
+    ("QUILL-SRC-018", _SRC_APPLE,
+     re.compile(r"\baddScriptMessageHandler\b|\bJSContext\b|stringByEvaluatingJavaScriptFromString|\bJSExport\b"),
+     "WebView: JavaScript Bridge Exposed to Web Content", "LOW", "CWE-749",
+     "Native functionality is exposed to JavaScript. If the WebView loads untrusted or "
+     "injectable content, scripts can call these native handlers.",
+     "Only expose bridges to trusted, HTTPS-loaded content; validate every message from "
+     "JavaScript and keep the exposed surface minimal.", None),
+    ("QUILL-SRC-019", _SRC_APPLE,
+     re.compile(r'(?i)stringWithFormat:\s*@"\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE)\b'
+                r'|"\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^"\n]*\\\('),
+     "Injection: SQL Query Built With String Formatting", "MEDIUM", "CWE-89",
+     "An SQL statement is assembled with string formatting or interpolation. Untrusted values "
+     "in it allow SQL injection into the local database.",
+     "Use parameterised statements (sqlite3_bind_*, FMDB ? placeholders, Core Data predicates "
+     "with arguments).", None),
+    ("QUILL-SRC-020", _SRC_APPLE,
+     re.compile(r"\bgeneralPasteboard\b|\bUIPasteboard\.general\b"),
+     "Data Leakage: General Pasteboard Used", "LOW", "CWE-200",
+     "Data copied to the general pasteboard is readable by other apps and, with Universal "
+     "Clipboard, other devices.",
+     "Avoid copying sensitive data; use a named/local pasteboard with expiration "
+     "(UIPasteboard.setItems options localOnly + expirationDate).", None),
+]
+
+_SRC_RULE_META = {r[0]: r for r in _SRC_RULES}
+
+
+def _collect_source_files(root: Path, include_deps: bool = True) -> tuple[list, int]:
+    files, skipped = [], 0
+    for p in root.rglob("*"):
+        if not p.is_file() or p.suffix.lower() not in _SRC_ALL_EXTS:
+            continue
+        if not include_deps and any(part in _SRC_DEP_DIRS for part in p.relative_to(root).parts[:-1]):
+            skipped += 1
+            continue
+        files.append(p)
+    return sorted(files), skipped
+
+
+def _iter_code_lines(text: str):
+    """Yield (line_no, line) skipping // and /* */ comments (line-level approximation)."""
+    in_block = False
+    for i, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if in_block:
+            if "*/" in s:
+                in_block = False
+            continue
+        if s.startswith("/*"):
+            if "*/" not in s[2:]:
+                in_block = True
+            continue
+        if not s or s.startswith("//") or s.startswith("*"):
+            continue
+        yield i, line
+
+
+def analyse_source_code(root: Path, output_dir: Path, *, context: str = "bundle",
+                        include_deps: bool = True) -> None:
+    """Pattern-based source review of Objective-C/Swift/C(+Java/Kotlin secrets & URLs).
+
+    context="bundle": source files found inside an extracted IPA (also emits QUILL-SRC-001).
+    context="source_dir": a source tree passed with --source-dir.
+    """
+    _check_pause()
+    _save_checkpoint()
+    tag = "src"
+    label = "Source code analysis"
+    log(f"[{tag}] Starting source code analysis ({context}) in {root.name}...")
+    status(tag, label, "running")
+    out_file = output_dir / ("source_analysis.json" if context == "source_dir" else "bundle_source_analysis.json")
+
+    files, skipped = _collect_source_files(root, include_deps=include_deps)
+    impl = [f for f in files if f.suffix.lower() in _SRC_IMPL_EXTS]
+    headers = [f for f in files if f.suffix.lower() in _SRC_HEADER_EXTS]
+    log(f"[{tag}] {len(files)} source file(s): {len(impl)} implementation, {len(headers)} header"
+        + (f"; {skipped} dependency/build file(s) skipped" if skipped else ""))
+
+    result = {"context": context, "root": str(root), "files_scanned": len(files),
+              "implementation_files": len(impl), "header_files": len(headers),
+              "dependency_files_skipped": skipped, "rules": {}, "secrets": []}
+
+    if not files:
+        out_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        _analysis_log(out_file, label, [f"root: {root}", f"context: {context}",
+                                         "source files found: 0"])
+        log(f"[{tag}] No source files found — nothing to analyse")
+        status(tag, label, "complete")
+        return
+
+    # 1) Source code shipped inside an app bundle
+    if context == "bundle" and impl:
+        rels = [_clean_affected(str(f)) for f in impl]
+        finding(title="Information Disclosure: Source Code Shipped in App Bundle",
+                severity="MEDIUM",
+                description=(f"The app bundle contains {len(impl)} source implementation file(s) "
+                             f"(.m/.swift/.c/...) that the build should have compiled and left out. "
+                             "Shipped source exposes business logic, endpoints, crypto routines and "
+                             "possibly secrets to anyone who unzips the IPA, and speeds up reverse "
+                             "engineering and exploit development."),
+                data={"catalogue_id": "QUILL-SRC-001",
+                      "affected": ", ".join(rels[:20]) + (f" (+{len(rels) - 20} more)" if len(rels) > 20 else ""),
+                      "remediation": "Remove source files from the target's Copy Bundle Resources "
+                                     "build phase and confirm with a release-build bundle listing."},
+                output="Source files present in bundle:\n" + "\n".join(f"  {r}" for r in rels[:50])
+                       + (f"\n  ... {len(rels) - 50} more" if len(rels) > 50 else "")
+                       + (f"\nHeader files also present: {len(headers)}" if headers else ""),
+                output_file=str(out_file))
+
+    # 2) Rule matching
+    hits: dict = {r[0]: [] for r in _SRC_RULES}
+    secrets: list = []
+    for idx, f in enumerate(files, 1):
+        if idx % 50 == 0:
+            _check_pause()
+        try:
+            if f.stat().st_size > _SRC_MAX_BYTES:
+                continue
+            text = f.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        ext = f.suffix.lower()
+        rel = _clean_affected(str(f))
+        active = [r for r in _SRC_RULES if ext in r[1] and not (r[8] and r[8].search(text))]
+        for ln, line in _iter_code_lines(text):
+            for rule in active:
+                if rule[2].search(line):
+                    hits[rule[0]].append((rel, ln, line.strip()[:200]))
+            for rx, slabel in _HARDCODED_PATTERNS:
+                m = rx.search(line)
+                if m:
+                    if slabel == "Hard-coded credential" and _is_likely_false_positive_cred(m.group(0)):
+                        continue
+                    secrets.append((slabel, rel, ln, m.group(0)[:80]))
+
+    for cid, rows in hits.items():
+        result["rules"][cid] = [{"file": a, "line": b, "code": c} for a, b, c in rows]
+    result["secrets"] = [{"type": a, "file": b, "line": c, "match": d} for a, b, c, d in secrets]
+    out_file.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    _analysis_log(out_file, label,
+                  [f"root: {root}", f"context: {context}", f"files_scanned: {len(files)}",
+                   f"rules: {len(_SRC_RULES)}",
+                   f"rule_hits: {sum(len(v) for v in hits.values())}",
+                   f"secret_hits: {len(secrets)}"])
+
+    where = "inside the app bundle" if context == "bundle" else "in the supplied source tree"
+    for rule in _SRC_RULES:
+        rows = hits[rule[0]]
+        if not rows:
+            continue
+        cid, _exts, _rx, title, sev, cwe, desc, remed, _skip = rule
+        files_hit = sorted({r[0] for r in rows})
+        log(f"[{tag}] {cid}: {len(rows)} match(es) in {len(files_hit)} file(s)")
+        finding(title=title, severity=sev,
+                description=f"{desc} Found {len(rows)} occurrence(s) in {len(files_hit)} file(s) {where}.",
+                data={"catalogue_id": cid,
+                      "affected": ", ".join(files_hit[:10]) + (f" (+{len(files_hit) - 10} more)" if len(files_hit) > 10 else ""),
+                      "cwe": cwe, "remediation": remed},
+                output="\n".join(f"{a}:{b}: {c}" for a, b, c in rows[:25])
+                       + (f"\n... {len(rows) - 25} more (see {out_file.name})" if len(rows) > 25 else ""),
+                output_file=str(out_file))
+
+    if secrets:
+        types = sorted({s[0] for s in secrets})
+        files_hit = sorted({s[1] for s in secrets})
+        log(f"[{tag}] {len(secrets)} potential hard-coded secret(s) in source")
+        finding(title="Information Disclosure: Hard-Coded Secret in Source Code",
+                severity="HIGH",
+                description=(f"Patterns matching {', '.join(types)} were found {where} "
+                             f"({len(secrets)} occurrence(s)). Verify each is a real secret and not "
+                             "a test fixture; real secrets must be rotated."),
+                data={"catalogue_id": "QUILL-SRC-021",
+                      "affected": ", ".join(files_hit[:10]) + (f" (+{len(files_hit) - 10} more)" if len(files_hit) > 10 else ""),
+                      "cwe": "CWE-798",
+                      "remediation": "Remove secrets from source, rotate them, and load them at runtime "
+                                     "from a secure backend or the Keychain."},
+                output="\n".join(f"{b}:{c}: [{a}] {d}" for a, b, c, d in secrets[:25]),
+                output_file=str(out_file))
+
+    log(f"[{tag}] Source code analysis complete")
+    status(tag, label, "complete")
+
+
+def _detect_source_platform(root: Path) -> str:
+    apple = android = 0
+    for p in root.rglob("*"):
+        s = p.suffix.lower()
+        if s in (".m", ".mm", ".swift"):
+            apple += 1
+        elif s in (".java", ".kt"):
+            android += 1
+    if not apple and not android:
+        return ""
+    return "android" if android > apple else "ios"
+
+
 _KNOWN_THIRD_PARTY_FRAMEWORKS = {
     "flutter", "flutter_inappwebview", "fluttertoast", "fluttermacros",
     "sqflite", "path_provider", "shared_preferences", "url_launcher",
@@ -5817,6 +6151,12 @@ def main() -> int:
                                   description="Quill — Mobile application security analysis tool")
     p.add_argument("--app", help="Path to .ipa or .apk file")
     p.add_argument("--ipa", help="Path to .ipa archive (legacy, same as --app)")
+    p.add_argument("--source-dir", default="",
+                     help="Scan a source-code directory (Objective-C/Swift/C, Java/Kotlin) instead of "
+                          "an app binary. Static only; no device, phases or MITM.")
+    p.add_argument("--source-include-deps", action="store_true",
+                     help="With --source-dir: also scan dependency/build folders "
+                          "(Pods, Carthage, node_modules, build, DerivedData, vendor, ...)")
     p.add_argument("--platform", choices=["ios", "android", "auto"], default="auto",
                      help="Target platform (default: auto-detect from file extension)")
     p.add_argument("--mode", choices=["static", "dynamic", "full"], default="full",
@@ -5865,16 +6205,29 @@ def main() -> int:
         return 0
 
     app_path = args.app or args.ipa
+    source_dir = Path(args.source_dir).expanduser().resolve() if args.source_dir else None
+    if source_dir:
+        if app_path:
+            p.error("--source-dir cannot be combined with --app/--ipa")
+        if args.mitm or args.mode == "dynamic" or args.dynamic:
+            p.error("--source-dir is static-only (no --mitm, --dynamic or --mode dynamic)")
+        if not source_dir.is_dir():
+            p.error(f"--source-dir is not a directory: {source_dir}")
+        args.mode = "static"
+        args.no_phases = True
     _dynamic_only = args.mode == "dynamic" or (args.dynamic and args.mode != "full")
     _mitm_only = args.mitm and not _dynamic_only and args.mode != "full"
-    if not app_path and not _dynamic_only and not _mitm_only:
+    if not app_path and not source_dir and not _dynamic_only and not _mitm_only:
         p.error("--app (or --ipa) is required unless --mode dynamic or --mitm")
     if not app_path and _dynamic_only and not args.target_process and not args.mitm:
         p.error("--target-process is required when running dynamic-only without --app "
                 "(not needed for MITM-only — pass --mitm)")
 
     platform = args.platform
-    if platform == "auto":
+    if platform == "auto" and source_dir:
+        platform = _detect_source_platform(source_dir) or "ios"
+        log(f"[init] Source-dir platform: {platform} (from file mix)")
+    elif platform == "auto":
         if app_path:
             platform = _detect_platform(app_path)
             if not platform:
@@ -5923,7 +6276,7 @@ def main() -> int:
             client_short=args.client_short,
             client_name=(args.client_name or args.client_short),
             engagement_name=args.engagement_name,
-            target=app_path or args.target_process or "dynamic"))
+            target=app_path or (str(source_dir) if source_dir else "") or args.target_process or "dynamic"))
         log("[init] meta.json written (universal schema)")
         try:
             import pr0t31n_dep_snapshot as _ds
@@ -5946,8 +6299,9 @@ def main() -> int:
     run_mitm = args.mitm
 
     global _APP_TARGET, _EXTRACT_BASE
-    _APP_TARGET = Path(app_path).name if app_path else (args.target_process or "dynamic")
-    _mode_label = "MITM-only" if (run_mitm and not run_dynamic and not app_path) else "dynamic/MITM only" if not app_path else app_path
+    _APP_TARGET = (Path(app_path).name if app_path else
+                   source_dir.name if source_dir else (args.target_process or "dynamic"))
+    _mode_label = f"source dir {source_dir}" if source_dir else "MITM-only" if (run_mitm and not run_dynamic and not app_path) else "dynamic/MITM only" if not app_path else app_path
     log(f"[init] Quill v{VERSION} starting — {platform.upper()}: {_mode_label}")
     log(f"[init] Mode: {mode} (static={run_static}, dynamic={run_dynamic}, mitm={run_mitm})")
     log(f"[init] Client: {args.client_short}, Engagement: {args.engagement_name}")
@@ -5960,7 +6314,33 @@ def main() -> int:
     app_dir = None
     manifest_data = {}
     plist_data = {}
-    if not app_path:
+    if source_dir:
+        _EXTRACT_BASE = source_dir
+        _CURRENT_ROLES = "STATIC"
+        _ck = _CHECKPOINT
+        _inc = args.source_include_deps
+        _check_pause()
+        if not _ck.is_phase_complete("source_code"):
+            analyse_source_code(source_dir, project_dir, context="source_dir", include_deps=_inc)
+            _ck.set_phase_status("source_code", "complete", "Source: Code Analysis")
+        else:
+            log("[✓] Source: Code Analysis already complete — skipping")
+        if any(source_dir.rglob("*.java")) or any(source_dir.rglob("*.kt")):
+            _check_pause()
+            if not _ck.is_phase_complete("source_android_code"):
+                analyse_android_code(source_dir, project_dir)
+                _ck.set_phase_status("source_android_code", "complete", "Source: Android Code")
+            else:
+                log("[✓] Source: Android Code already complete — skipping")
+        _check_pause()
+        if not _ck.is_phase_complete("source_domains_urls"):
+            url_domain_intel = extract_domains_and_urls(source_dir, project_dir, platform)
+            _ck.set_phase_status("source_domains_urls", "complete", "Source: Domains & URLs")
+        _check_pause()
+        if not _ck.is_phase_complete("source_emails"):
+            email_intel = extract_emails(source_dir, project_dir, platform)
+            _ck.set_phase_status("source_emails", "complete", "Source: Emails")
+    elif not app_path:
         log("[main] No app binary — skipping extraction and static analysis (dynamic/MITM only)")
     elif platform == "ios":
         app_dir = extract_ipa(Path(app_path), extract_dir)
@@ -5999,6 +6379,12 @@ def main() -> int:
                 _ck.set_phase_status("ios_binary_code", "complete", "iOS: Binary Code")
             else:
                 log("[✓] iOS: Binary Code already complete — skipping")
+            _check_pause()
+            if not _ck.is_phase_complete("ios_source_code"):
+                analyse_source_code(app_dir, project_dir, context="bundle")
+                _ck.set_phase_status("ios_source_code", "complete", "iOS: Source Code in Bundle")
+            else:
+                log("[✓] iOS: Source Code in Bundle already complete — skipping")
             _check_pause()
             if not _ck.is_phase_complete("ios_frameworks"):
                 analyse_ios_frameworks(app_dir, project_dir)
@@ -6258,7 +6644,7 @@ def main() -> int:
             summary = _us.make_summary(
                 tool="quill", version=VERSION,
                 scan_start=started_at, scan_end=ended_at,
-                target=app_path or args.target_process or "dynamic",
+                target=app_path or (str(source_dir) if source_dir else "") or args.target_process or "dynamic",
                 success=True, total_findings=len(out),
                 risk_counts=_risk_counts(out))
             _us.write_summary(project_dir, summary)

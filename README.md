@@ -43,9 +43,9 @@ Security testing is a professional discipline with significant ethical and legal
 
 </details>
 
-# Quill v1.21.2 -- Mobile Application Security Analysis Tool
+# Quill v1.28.0 -- Mobile Application Security Analysis Tool
 
-Quill is a dual-platform mobile application security analyser supporting iOS (IPA) and Android (APK) targets. It combines static binary analysis, Frida-based dynamic instrumentation, and MITM traffic capture into a single tool with three selectable analysis modes.
+Quill is a dual-platform mobile application security analyser supporting iOS (IPA) and Android (APK) targets, plus source-code directories (`--source-dir`). It combines static binary analysis, Frida-based dynamic instrumentation, and MITM traffic capture into a single tool with three selectable analysis modes.
 
 Quill integrates with Crucible v2 for managed execution, real-time log streaming, and cross-tool action-item pipelines that automatically queue Fracture and Siphon scans against discovered web and API targets.
 
@@ -69,6 +69,8 @@ Quill integrates with Crucible v2 for managed execution, real-time log streaming
 
 MITM traffic capture (`--mitm`) is independent of mode and can be combined with any of the three.
 
+`--source-dir DIR` is a fourth, static-only entry point: it scans a source tree instead of an app binary (no device, phases or MITM).
+
 ### Static Analysis
 - **Manifest / Info.plist parsing** -- exported components, debuggable flags, backup configuration, ATS exceptions, URL schemes, background modes
 - **Entitlements extraction** -- get-task-allow, wildcard application-identifier, keychain access groups
@@ -77,6 +79,8 @@ MITM traffic capture (`--mitm`) is independent of mode and can be combined with 
 - **Permissions analysis** -- dangerous/runtime permission enumeration with protection level classification
 - **Network security configuration** -- cleartext traffic, domain pin-sets, NSPinnedDomains (iOS), trust anchors
 - **Code-level checks** -- insecure C API imports (gets, sprintf, strcpy), NSLog usage, MODE_WORLD_READABLE/WRITABLE, SQL injection patterns, weak crypto (DES, ECB, MD5, SHA1), WebView JavaScript bridges, insecure random, hardcoded IVs
+- **Source code in the bundle (iOS)** -- flags `.m`/`.mm`/`.swift`/`.c`/`.cpp`/`.java`/`.kt` files shipped inside the IPA (QUILL-SRC-001) and runs the source rules below on any source found there
+- **Source code rules (QUILL-SRC-002..021)** -- line-level Objective-C / Swift / C checks with file:line evidence: TLS validation disabled, unchecked `credentialForTrust`, cleartext `http://` URLs, weak ciphers/hashes and ECB, hard-coded keys and IVs, insecure `rand()`, secrets in UserDefaults, `kSecAttrAccessibleAlways`, `NSFileProtectionNone`, sensitive values in logs, NSLog, unsafe C string functions, variable format strings, UIWebView, WebView file-URL access, JavaScript bridges, SQL built by string formatting, general pasteboard, and hard-coded secrets. Comments are skipped.
 - **Tracker / SDK detection** -- identifies analytics, advertising, and crash-reporting SDKs (Google Analytics, Firebase, Facebook, Adjust, AppsFlyer, Branch, Mixpanel, Amplitude, Braze, Sentry, New Relic, Datadog, and others)
 - **APK signing analysis** -- v1 (JAR), v2 (APK Signature Scheme), v3 scheme detection; Janus vulnerability risk assessment; certificate details and validity
 - **Browsable activity / deep link analysis** -- URL scheme enumeration, intent filter extraction, deep link attack surface mapping
@@ -270,6 +274,18 @@ python3 quill.py --app MyApp.ipa --mode static --client-short acme
 # Auto-detect platform from file extension
 python3 quill.py --app target.apk --mode static
 ```
+
+### Source Code Directory (white-box)
+
+```bash
+# Objective-C / Swift / C project (platform auto-detected from the file mix)
+python3 quill.py --source-dir ~/src/MyApp --client-short acme
+
+# Include dependency/build folders (Pods, Carthage, node_modules, build, DerivedData, vendor, ...)
+python3 quill.py --source-dir ~/src/MyApp --source-include-deps
+```
+
+Runs the source rules (QUILL-SRC-002..021), the Android SAST patterns when `.java`/`.kt` files are present, and URL/domain/email extraction. Evidence: `source_analysis.json` (every hit with file and line). Static-only: cannot be combined with `--app`, `--mitm` or dynamic mode.
 
 ### Full Analysis (static + dynamic)
 
